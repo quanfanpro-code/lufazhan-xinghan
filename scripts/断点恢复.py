@@ -29,7 +29,52 @@ def 核验归档(库):
         return False
 
 
-def 恢复(库,离线):
+def 固定缺口(库):
+    """只有已知稳定的缺口允许复用，超时、少票、漏页和旧版缺副本继续补取。"""
+    r=库.上次
+    info=r.get("明细",{})
+    if r.get("下载状态")!="待核实" or info.get("缺口") or not info.get("凭证"):
+        return False
+    if any(r.get("分类",{}).get(k) not in ("已取得","明确不存在") for k in ("附件","发票")):
+        return False
+    网页={tuple(a["附件组"]["网页副本"]) for f in 库.文件.values() for a in f["来源组"]
+        if a["类别"] in ("凭证","单据") and (a.get("附件组") or {}).get("网页副本")}
+    单组=[info["凭证"],*info.get("源单组",[])]
+    分项=info.get("分项",[])
+    if len([x for x in 分项 if x["类别"] in ("凭证","单据")])!=len(单组):
+        return False
+    for x in 分项:
+        if x["状态"] in ("已取得","明确不存在"):
+            continue
+        if x["状态"]!="待核实":
+            return False
+        原因=x.get("原因","")
+        if x["类别"]=="回单" and 原因=="金蝶提示当前凭证没有可调阅的归档":
+            continue
+        if x["类别"]=="审批" and 原因=="没有返回可核实的审批记录":
+            continue
+        if x["类别"] in ("凭证","单据") and 原因 in (
+            "系统明确提示当前账号无打印权限，已附网页副本（主要字段）",
+            "未核实该表单的打印预览入口，已附网页副本（主要字段）"):
+            关联=[d for d in 单组 if d["类型"]+"_"+d["单号"]==x["来源"]]
+            if 关联 and all((d["表单"],d["主键"],d["单号"]) in 网页 for d in 关联):
+                continue
+        return False
+    return bool(分项)
+
+
+def 本地核验(库):
+    """只读核验，不调用浏览器，不恢复文件，不产生批次、清单或成果。"""
+    if 库.警告 or 库.损坏 or not 库.文件 or 库.上次.get("范围")!=库.任务:
+        return "本地进度或原件需核对"
+    if not 核验归档(库):
+        return "需重新整理"
+    if 库.上次.get("下载状态") in ("已下载完整","无关联资料"):
+        return "校验通过"
+    return "校验通过，保留待核实项" if 固定缺口(库) else "有缺项需补取"
+
+
+def 恢复(库,离线,补查=False):
     r=库.上次
     if r and r["范围"]!=库.任务:
         raise 账.批次中断("任务日期、账簿命名或状态发生变化，不能直接沿用旧进度")
@@ -38,7 +83,9 @@ def 恢复(库,离线):
         if 离线:
             return "缺失"
         return "补取"
-    可用=not 库.损坏 and bool(库.文件) and r.get("下载状态") in ("无关联资料","已下载完整")
+    if 补查 and not 离线:
+        return "补取"
+    可用=not 库.损坏 and bool(库.文件) and (r.get("下载状态") in ("无关联资料","已下载完整") or 固定缺口(库))
     if 离线 and not 可用:
         if 库.损坏 or not 库.文件:
             return "缺失"

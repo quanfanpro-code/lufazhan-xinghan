@@ -34,7 +34,7 @@ for m in sys.argv[1:]:
     $missing=@(& $python -B -c $code @modules)
     if($LASTEXITCODE -ne 0){$core+='Python 启动失败'}
     foreach($m in $missing){
-        if($m -eq 'win32com'){$opt+=$m}else{$core+=$m}
+        if($m -in @('win32com','playwright.sync_api')){$opt+=$m}else{$core+=$m}
         if($auto){& $python -m pip install --disable-pip-version-check $spec.模块.$m | Out-Null}
     }
     $ofd=& $python -B -c "import sys;sys.path.insert(0,sys.argv[1]);import 配置版式 as x;print(int(bool(x.java())),int(x.已配置()))" $PSScriptRoot

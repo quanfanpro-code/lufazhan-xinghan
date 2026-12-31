@@ -140,6 +140,7 @@ async function (动作, 参数) {
                             next.dataindex?.invoiceno!==ix||!Array.isArray(next.rows))break;
                         const group=numbers(next.rows);
                         if(!group.length||group.some(x=>got.has(x)))break;
+                        (doc.发票页??={})[page]=next;
                         for(const no of group)got.add(no);
                     }catch(e){if(/登录|会话失效|SESSION_BUSY/.test(e.message))throw e;break}
                 }

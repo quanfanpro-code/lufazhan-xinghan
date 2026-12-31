@@ -24,6 +24,8 @@ class 桥:
             源单组=[dict(索引=1,类型="报销",主键="55",单号="A",表单="type",凭证=False,附件=f,面板数=1)])
         if m=="预览":
             return dict(原因="不可预览")
+        if m=="网页副本":
+            raise ValueError("无可用网页字段")
         if m=="审批":
             return dict(节点=[])
         if m=="下载":

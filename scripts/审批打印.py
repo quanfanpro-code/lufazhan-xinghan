@@ -1,4 +1,4 @@
-"""只保存验证过的系统 PDF。审批信息由系统结构化数据生成。"""
+"""优先保存系统原版。另行标明网页副本和根据系统记录生成的审批页。"""
 from 关联附件 import 账, 收包
 
 
@@ -6,7 +6,7 @@ def 待补节点(节点号,已覆盖):
     return None if 已覆盖 is None else [x for x in 节点号 if x not in 已覆盖]
 
 
-def 打印和审批(浏览,批号,单,信息):
+def 打印和审批(浏览,批号,单,信息,环境=None):
     from 附件转换 import 文字页
     来源=单["类型"]+"_"+单["单号"]
     参数=dict(批号=批号,索引=单["索引"],单号=单["单号"])
@@ -17,13 +17,21 @@ def 打印和审批(浏览,批号,单,信息):
     def 留痕(类,状态,原因=""):
         信息["分项"].append(dict(来源=来源,类别=类,状态=状态,原因=原因))
     覆盖=set()
+    原因=""
+    状态="待核实"
     try:
         key=[单.get("表单"),单.get("主键"),单["单号"]]
         已存=[x for x in getattr(浏览,"历史打印",[]) if x["来源"]==来源 and x.get("附件组",{}).get("单据")==key]
+        副本=[x for x in getattr(浏览,"历史打印",[]) if x["来源"]==来源 and x.get("附件组",{}).get("网页副本")==key]
+        旧原因=getattr(浏览,"历史网页",{}).get(来源)
         if len(已存)==1 and all(key):
             浏览.复用(已存[0])
             覆盖=已存[0]["附件组"].get("覆盖")
             留痕(类别,"已取得")
+            r=None
+        elif 旧原因 and len(副本)==1 and all(key):
+            浏览.复用(副本[0])
+            留痕(类别,"待核实",旧原因)
             r=None
         else:
             r=发出("预览")
@@ -33,12 +41,31 @@ def 打印和审批(浏览,批号,单,信息):
             覆盖=r.get("已覆盖节点")
             浏览.存原件(类别,来源,来源+".pdf",b,".pdf",dict(单据=key,覆盖=覆盖))
             留痕(类别,"已取得")
-        elif r:
-            留痕(类别,"待核实",r["原因"])
+        elif r is not None:
+            原因=r.get("原因") or "未取得系统预览"
     except (OSError,ValueError,KeyError) as e:
         if isinstance(e,账.批次中断):
             raise
-        留痕(类别,"未下载完整",账.脱敏文本(str(e))[:100])
+        原因=账.脱敏文本(str(e))[:100] or "系统预览失败"
+        状态="未下载完整"
+    if 原因:
+        覆盖=set()
+        if 环境 is not None:
+            try:
+                from 网页副本 import 打印网页
+                数据=发出("网页副本")
+                b=打印网页(环境,单,数据)
+                账.校验归档PDF(b)
+                # 使用独立标记，续跑仍优先尝试取得系统原版。
+                浏览.存原件(类别,来源,来源+"_网页副本.pdf",b,".pdf",dict(网页副本=key))
+                原因+="，已附网页副本（主要字段）"
+                if 数据.get("缺项"):
+                    原因+="，未完整展示 "+"、".join(数据["缺项"])
+            except (ValueError,OSError,TypeError,KeyError,IndexError,AttributeError) as e:
+                if isinstance(e,账.批次中断):
+                    raise
+                原因+="，网页副本未生成 "+账.脱敏文本(str(e))[:100]
+        留痕(类别,状态,原因)
     try:
         节点=发出("审批")["节点"]
         if 节点 is None:

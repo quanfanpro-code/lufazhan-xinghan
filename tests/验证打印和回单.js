@@ -25,5 +25,22 @@ global.fetch=async()=>{downloads++;return new Response("%PDF-sample")};
     assert.equal((await bank("列回单",{})).条目.length,2);
     window.__星瀚归档原件.树=[{text:"银行回单(0)",children:[]}];
     assert.equal((await bank("列回单",{})).条目.length,0);
-    console.log("打印归属和回单分组通过");
+    const grid={datacount:2,pageindex:1,pagecount:2,dataindex:{id:0,invoiceno:1},rows:[["a","001"]]};
+    const web={z:{formId:"bill"},info:{主键:"5",单号:"1",表单:"bill"},q:{billno:"1",invoiceentry:grid,description:"隐藏"},
+        a:[{a:"setVisible",p:[{visible:false,keys:["description"]}]}]};
+    s.items=[web];s.V={q:{billno:"001"}};
+    s.call=async(z,k,m,args)=>{
+        assert.equal(k,"invoiceentry");assert.equal(m,"setPageIndex");assert.deepEqual(args,[2]);
+        return [{a:"u",p:[{k,data:{...grid,pageindex:2,rows:[["b","002"]]}}]}];
+    };
+    let copy=await print("网页副本",p);
+    assert.deepEqual(copy.表格[0].行,[["001"],["002"]]);
+    assert.deepEqual(copy.字段,[]);
+    web.发票页={2:{...grid,pageindex:2}};
+    copy=await print("网页副本",p);
+    assert.ok(copy.缺项.length&&!copy.表格.length);
+    web.q.billno="2";
+    assert.ok((await print("网页副本",p)).错误);
+    assert.equal(downloads,1);
+    console.log("打印归属、网页副本和回单分组通过");
 })().catch(e=>{console.error(e);process.exitCode=1})

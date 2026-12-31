@@ -114,8 +114,23 @@ def 生成副本(路径,行组,根,表名,首行):
         raise ValueError("原始工作簿在运行期间发生变化")
     wb=load_workbook(目标)
     try:
-        if wb.sheetnames!=表名组 or any(wb[表名].cell(n,最末+10).value!=r["下载状态"] for n,r in 行组.items()):
-            raise ValueError("结果工作簿回读不一致")
+        if wb.sheetnames!=表名组:
+            raise ValueError("结果工作表不一致")
+        from urllib.parse import unquote
+        for n,r in 行组.items():
+            for k in ("下载状态","合并状态"):
+                if wb[表名].cell(n,最末+列.index(k)+1).value!=r.get(k,"未核实"):
+                    raise ValueError(f"第{n}行{k}回读不一致")
+            for i,k in enumerate(("阅读件","目录"),最末+len(列)-1):
+                c=wb[表名].cell(n,i)
+                path=r.get(k)
+                if not path or c.value=="目标缺失":
+                    if c.hyperlink:
+                        raise ValueError(f"第{n}行出现多余链接")
+                    continue
+                dest=Path(unquote(c.hyperlink.target)) if c.hyperlink else None
+                if dest is None or dest.is_absolute() or (根/dest).resolve()!=(根/path).resolve() or not (根/dest).resolve().is_relative_to(根.resolve()) or not (根/dest).exists():
+                    raise ValueError(f"第{n}行{k}链接核验失败")
     finally:
         wb.close()
     return 目标

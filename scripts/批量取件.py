@@ -31,6 +31,13 @@ def 一张(浏览,库):
     浏览.复用=库.复用
     缓存=list(库.文件.values())
     浏览.历史打印=[{**f,**a} for f in 缓存 for a in f["来源组"] if a["类别"] in ("凭证","单据")]
+    浏览.历史网页={}
+    if not getattr(浏览,"指定补查",False):
+        for x in 库.上次.get("明细",{}).get("分项",[]):
+            if x["类别"] in ("凭证","单据") and x.get("原因") in (
+                "系统明确提示当前账号无打印权限，已附网页副本（主要字段）",
+                "未核实该表单的打印预览入口，已附网页副本（主要字段）"):
+                浏览.历史网页[x["来源"]]=x["原因"]
     浏览.已定位=None
     旧={}
     for f in 缓存:
@@ -51,6 +58,11 @@ def 一张(浏览,库):
         try:
             old=库.上次.get("明细",{}).get("分项",[])
             已核=next((x for x in old if x["类别"]==类 and x["状态"] in ("已取得","明确不存在")),None)
+            if 类=="发票" and 已核:
+                单组=[info["凭证"],*info["源单组"]]
+                预期={no for d in 单组 for no in d.get("发票号码",[])}
+                if 预期-set(已核.get("实收票号",[])):
+                    已核=None
             if 已核 and not 库.损坏:
                 候选=[{**f,**a} for f in 缓存 for a in f["来源组"] if a["类别"]==类]
                 if len(候选)==已核.get("已取",0):
@@ -124,6 +136,22 @@ def 运行批次(a,队列,映射):
             raise ValueError("同一凭证给出了不同的日期或状态，请核对")
         唯一[k]=x
     队列=list(唯一.values())
+    编号=set(getattr(a,"补查凭证",None) or [])
+    for 号 in 编号:
+        if sum(t["凭证号"]==号 for t in 队列)!=1:
+            raise ValueError("补查凭证号不存在或跨组织、账簿、期间、凭证字重号，请提供可唯一识别的清单")
+    if getattr(a,"仅核验",False):
+        from 断点恢复 import 本地核验
+        失败=False
+        for t in 队列:
+            if 编号 and t["凭证号"] not in 编号:
+                continue
+            库=原件库(根,t,a.入口)
+            状态=本地核验(库)
+            print(json.dumps(dict(凭证=库.身份[1:],本地核验=状态,文件数=len(库.文件),
+                下载状态=库.上次.get("下载状态"),合并状态=库.上次.get("合并状态")),ensure_ascii=False))
+            失败|=not 状态.startswith("校验通过")
+        return int(失败)
     结果={k:dict(范围=t,下载状态="未执行",合并状态="未执行",异常=[]) for k,t in 唯一.items()}
     if not a.仅整理:
         from time import time_ns
@@ -133,6 +161,16 @@ def 运行批次(a,队列,映射):
             raise ValueError("进度目录归属不符")
         with (位置/f"批次{time_ns()}.json").open("x",encoding="utf8") as f:
             json.dump(dict(入口=a.入口,任务=队列,行映射=映射),f,ensure_ascii=False)
+    if 编号:
+        # 未点名的凭证只回显旧结果，不打开页面、不改动它的进度或归档。
+        for t in 队列:
+            if t["凭证号"] not in 编号:
+                库=原件库(根,t,a.入口)
+                if 库.上次.get("范围")==t and not (库.损坏 or 库.警告):
+                    结果[key(t)].update(库.上次)
+                else:
+                    结果[key(t)]["异常"]=["本次未选中，未找到可沿用的本地结果"]
+        队列=[t for t in 队列 if t["凭证号"] in 编号]
     库组={}
     浏览=None
     def 报告(t):
@@ -147,7 +185,7 @@ def 运行批次(a,队列,映射):
             raise 账.批次中断("剩余磁盘空间不足")
         try:
             from 断点恢复 import 恢复
-            动作=恢复(库,a.仅整理)
+            动作=恢复(库,a.仅整理,补查=bool(编号))
             if 动作=="缺失":
                 结果[k].update(下载状态="未下载完整",异常=["本地缺少已核验原件，需联网补取"])
                 print("本地原件缺失 "+t["凭证号"],flush=True)
@@ -167,6 +205,7 @@ def 运行批次(a,队列,映射):
                 else:
                     浏览.批量=True
                     浏览.固定批量配置()
+            浏览.指定补查=bool(编号)
             结果[k].update(一张(浏览,库))
             报告(t)
             return True
@@ -211,7 +250,7 @@ def 运行批次(a,队列,映射):
             if r["下载状态"]=="未执行":
                 r["异常"]=[中断]
     from 星瀚抽凭清单 import 需要清单,回填抽凭清单
-    if 需要清单(a.抽凭清单,len(队列)):
+    if 需要清单(a.抽凭清单,len(结果)):
         p=回填抽凭清单(a.抽凭清单,映射,根,入口=a.入口,结果=结果)
         print("下载清单 "+str(p),flush=True)
     return 1 if 中断 or any(r["下载状态"] not in ("已下载完整","无关联资料") or r["合并状态"]!="完整" for r in 结果.values()) else 0

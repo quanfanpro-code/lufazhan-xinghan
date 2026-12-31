@@ -1766,6 +1766,8 @@ def main():
     p.add_argument("--抽凭清单", type=Path, help="输入 Excel 抽凭清单，与 --任务 二选一")
     p.add_argument("--输出目录", type=Path)
     p.add_argument("--仅整理",action="store_true",help="只校验和整理本地原件")
+    p.add_argument("--仅核验",action="store_true",help="只读核验已有成果，不联网且不写文件")
+    p.add_argument("--补查凭证",action="append",help="指定需要重新核实的完整凭证号，可重复指定")
     p.add_argument("--借用会话")
     p.add_argument("--借用标签")
     p.add_argument("--工作表")
@@ -1783,7 +1785,9 @@ def main():
     a.入口=已配置 or a.入口
     if not a.入口:
         p.error("缺少站点，请指定已确认的星瀚业务根地址或配置站点.local.txt")
-    if not (a.任务 or a.抽凭清单 or a.仅整理) or not a.输出目录:
+    if a.仅整理 and (a.仅核验 or a.补查凭证):
+        p.error("仅整理不能与仅核验或补查凭证同时使用")
+    if not (a.任务 or a.抽凭清单 or a.仅整理 or a.仅核验 or a.补查凭证) or not a.输出目录:
         p.error("请提供业务入口、任务清单（--任务 或 --抽凭清单）和输出目录")
     if a.任务 and a.抽凭清单:
         p.error("--任务 与 --抽凭清单 只能二选一")
@@ -1800,7 +1804,7 @@ def main():
         # 只取右侧关联附件，按原行号另存结果。
         清单任务, 回填映射 = 读取抽凭清单(a.抽凭清单,json.loads(a.默认.read_text(encoding="utf-8-sig")) if a.默认 else None,a.工作表)
         raw = 清单任务
-    elif not a.任务 and a.仅整理:
+    elif not a.任务 and (a.仅整理 or a.仅核验 or a.补查凭证):
         from 断点恢复 import 从进度读取
         raw=从进度读取(a.输出目录,a.入口)
     else:
@@ -1808,8 +1812,9 @@ def main():
     队列 = [校验任务(t) for t in (raw if isinstance(raw, list) else [raw])]
     if not 队列:
         p.error("任务清单为空，请至少提供一项任务")
-    a.输出目录.mkdir(parents=True, exist_ok=True)
-    if a.仅整理 or a.借用会话 or any(t.get("附件")=="关联附件" for t in 队列):
+    if not a.仅核验:
+        a.输出目录.mkdir(parents=True, exist_ok=True)
+    if a.仅核验 or a.补查凭证 or a.仅整理 or a.借用会话 or any(t.get("附件")=="关联附件" for t in 队列):
         if not all(t.get("附件")=="关联附件" and t.get("下载原件") for t in 队列):
             p.error("整套取件请单独一批，附件填关联附件，下载原件填 true")
         from 批量取件 import 运行批次
