@@ -25,6 +25,23 @@ async function (动作, 参数) {
             const a=state.items[索引];
             if(!a?.files.length)fail("没有本次可下载的附件");
             const z=a.z, files=a.files;
+            // 单个附件先取单据自身列出的原件，核对实际长度。批量接口保留为备用。
+            if(files.length===1){
+                const u=new URL(files[0].url,url);
+                if(u.origin!==url.origin||u.username||u.password||u.pathname!=="/ierp/attachment/download.do")
+                    fail("附件取件地址未验证");
+                try{
+                    const res=await fetch(u.href,{credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(45000)});
+                    if(res.ok && !/text\/html/i.test(res.headers.get("content-type")||"")){
+                        const blob=await res.blob();
+                        if(window[key]===state && blob.size===Number(files[0].size)){
+                            state.blob=blob;state.当前=索引;
+                            return {完成:true,大小:blob.size,单件:true};
+                        }
+                    }
+                }catch{}
+                if(window[key]!==state)fail("取件任务已变化");
+            }
             const body=new URLSearchParams({params:JSON.stringify({url:files.map(x=>x.url)}),
                 fileName:"附件.zip",contentType:"application/x-www-form-urlencoded",
                 fileInfo:JSON.stringify(files.map(({uid,name,url})=>({uid,name,url}))),
@@ -88,7 +105,8 @@ async function (动作, 参数) {
         };
         const open=async(parent,form,k,m,args,P)=>{
             const acts=await call(parent,k,m,args,P);
-            const zs=acts.filter(x=>x.a==="showForm").map(x=>x.p[0]).filter(x=>x.formId===form&&x.parentPageId===parent.pageId);
+            const zs=acts.filter(x=>x.a==="showForm").map(x=>x.p[0]).filter(x=>x.parentPageId===parent.pageId&&
+                (x.formId===form||(form==="cas_paybill"&&x.formId==="cas_paybill_synonym")));
             if(zs.length!==1)fail("关联表单身份未核实");
             const z=zs[0],a=await call(z,"","loadData",[],[]);
             const q=Object.fromEntries(a.filter(x=>x.a==="u").flatMap(x=>x.p).filter(x=>x.k&&("v" in x||x.data||x.text)).map(x=>[x.k,x.data??x.v??x.text]));
@@ -102,15 +120,31 @@ async function (动作, 参数) {
           v.vouchertype?.[1]!==t.凭证类型||String(v.billno)!==t.凭证号||date(v.bookeddate)!==day)fail("凭证明细与清单不符");
         const 缺口=[],items=[],源单组=[],seen=new Map();
         state=window[key]={批号,items,V,call};
-        const register=(doc,类型,单号,主键,凭证=false)=>{
+        const register=async(doc,类型,单号,主键,凭证=false)=>{
             const {z,q}=doc,files=[],ids=new Set();
             const panels=Object.keys(q).filter(k=>/attach.*panel/i.test(k)&&Array.isArray(q[k]));
             const info={索引:items.length,类型,单号,主键:String(主键),表单:z.formId,附件:[],面板数:panels.length,凭证};
             const inv=q.invoiceentry;
             if(Array.isArray(inv?.rows)){
                 const ix=inv.dataindex?.invoiceno;
-                info.发票号码=inv.rows.map(r=>String(r[ix]??"").trim()).filter(Boolean);
-                info.发票待核实=Number(inv.datacount)>info.发票号码.length;
+                const total=Number(inv.datacount),count=Number(inv.pagecount||1);
+                const numbers=rows=>rows.map(r=>String(r[ix]??"").trim()).filter(Boolean);
+                const got=new Set(numbers(inv.rows));
+                for(let page=2;page<=count&&got.size<total;page++){
+                    try{
+                        const more=await call(z,"invoiceentry","setPageIndex",[page]);
+                        const matches=more.filter(x=>x.a==="u").flatMap(x=>x.p).filter(x=>x.k==="invoiceentry");
+                        if(matches.length!==1)break;
+                        const next=matches[0].data??matches[0].v;
+                        if(Number(next?.pageindex)!==page||Number(next.datacount)!==total||
+                            next.dataindex?.invoiceno!==ix||!Array.isArray(next.rows))break;
+                        const group=numbers(next.rows);
+                        if(!group.length||group.some(x=>got.has(x)))break;
+                        for(const no of group)got.add(no);
+                    }catch(e){if(/登录|会话失效|SESSION_BUSY/.test(e.message))throw e;break}
+                }
+                info.发票号码=[...got];
+                info.发票待核实=total!==got.size;
             }
             if(Number(q.invoiceattachinfo?.datacount)>0)info.发票附件待核实=true;
             for(const p of panels)for(const x of q[p]){
@@ -158,7 +192,7 @@ async function (动作, 参数) {
                             const bill=await open(R.z,q[k],g,"hyperLinkClick",["billno"+n,i],
                                 [{[g]:{row:i,selRows:[i],selDatas:[],fieldKey:"0",isClientNewRow:false,clientNewRows:""}},[]]);
                             if((bill.q.billno??bill.q.number)!==no)fail("源单号不符");
-                            const info=register(bill,tag,no,pk);
+                            const info=await register(bill,tag,no,pk);
                             info.关联来源=[tag];seen.set(mark,info);
                         }catch(e){
                             if(/登录|会话失效|SESSION_BUSY/.test(e.message))throw e;
@@ -176,7 +210,7 @@ async function (动作, 参数) {
                 if(visited.size!==Number(grid.datacount))缺口.push(tag+" 明细未齐");
             }
         }catch(e){if(/登录|会话失效|SESSION_BUSY/.test(e.message))throw e;缺口.push("关联信息未完整读取")}
-        const 凭证=register(V,"记账凭证",t.凭证号,id,true);
+        const 凭证=await register(V,"记账凭证",t.凭证号,id,true);
         return {完成:true,凭证,源单组,缺口,主键:String(id),日期:day};
     } catch(e){return {错误:String(e.message||"接口异常").split("?")[0].slice(0,90)}}
 }

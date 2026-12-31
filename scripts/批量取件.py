@@ -170,7 +170,12 @@ def 运行批次(a,队列,映射):
             结果[k].update(一张(浏览,库))
             报告(t)
             return True
-        except (账.批次中断,账.浏览器通信异常):
+        except (账.批次中断,账.浏览器通信异常) as e:
+            # 当前凭证已经开始处理。只标记回填状态，保留断点记录供下次核对。
+            说明=账.脱敏文本(str(e))[:220]
+            if 库.文件:
+                说明+=f"。本地已核验 {len(库.文件)} 份不同文件，可继续取件"
+            结果[k].update(下载状态="未下载完整",异常=[说明])
             raise
         except (ValueError,OSError,KeyError) as e:
             结果[k].update(下载状态="未找到凭证" if "未找到凭证" in str(e) else "待核实",异常=[账.脱敏文本(str(e))[:160]])

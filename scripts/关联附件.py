@@ -63,9 +63,10 @@ def 核对文件组(应取,实收):
     return isinstance(应取,list) and Counter(应取)==Counter(实收)
 
 
-def 收包(浏览,批号,索引,大小=None):
+def 收包(浏览,批号,索引,大小=None,*,带方式=False):
     kw=dict(批号=批号,索引=索引)
-    大小=大小 or 浏览.辅助动作("关联附件","下载",超时=85,**kw)["大小"]
+    信息={"大小":大小} if 大小 is not None else 浏览.辅助动作("关联附件","下载",超时=115,**kw)
+    大小=信息["大小"]
     if type(大小) is not int or not 0<大小<=512*1024**2:
         raise ValueError("下载为空或超过 512 MiB")
     buf=bytearray()
@@ -74,7 +75,7 @@ def 收包(浏览,批号,索引,大小=None):
         if len(b)!=min(大小-i,262144):
             raise ValueError("分片不完整")
         buf.extend(b)
-    return bytes(buf)
+    return (bytes(buf),信息.get("单件") is True) if 带方式 else bytes(buf)
 
 
 def 取关联附件(浏览,任务,输出目录,历史):
@@ -111,8 +112,8 @@ def 取关联附件(浏览,任务,输出目录,历史):
                     项.update(状态="已取得",原因="")
                     continue
                 from 批量取件 import 重试
-                内容=重试(lambda:收包(浏览,批号,单["索引"]))
-                if len(期望)==1 and len(内容)==期望[0][1] and (not 内容.startswith(bytes.fromhex("504b0304")) or 期望[0][0].lower().endswith((".docx",".xlsx",".pptx",".ofd",".zip"))):
+                内容,单件=重试(lambda:收包(浏览,批号,单["索引"],带方式=True))
+                if len(期望)==1 and len(内容)==期望[0][1] and (单件 or not 内容.startswith(bytes.fromhex("504b0304")) or 期望[0][0].lower().endswith((".docx",".xlsx",".pptx",".ofd",".zip"))):
                     名=期望[0][0]
                     文件组=[(名,内容,*接收格式(名,内容))]
                 else:

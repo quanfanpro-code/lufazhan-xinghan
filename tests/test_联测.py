@@ -16,6 +16,33 @@ from 凭证进度 import 原件库
 
 
 class 流程(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("XH_TEST_DIR"),"请指定隔离测试目录")
+    def test_中断行与未开始行分开回填(self):
+        root=Path(os.environ["XH_TEST_DIR"])/uuid4().hex[:8]
+        root.mkdir()
+        p=root/"取件暂停.xlsx"
+        b=Workbook()
+        s=b.active
+        s.append(必需列)
+        for no in ["00001","00002","00001"]:
+            s.append(["示例","主账簿","2026年1期","2026-01-01","记",no])
+        b.save(p)
+        ts,rows=读取抽凭清单(p)
+        a=SimpleNamespace(入口="http://example.invalid/ierp/",抽凭清单=p,输出目录=root,仅整理=False,配置=None,借用会话=None)
+        def 取(浏览,库):
+            库.开始(dict(主键="T",日期="2026-01-01"))
+            for 来源 in ("付款","费用"):
+                库.存("附件",来源,"文件.txt",b"test",".txt")
+            raise 账.批次中断("验收暂停")
+        with patch.object(账,"会话"),patch("批量取件.一张",side_effect=取):
+            self.assertEqual(运行批次(a,ts,rows),1)
+        ws=load_workbook(next(root.glob("*下载情况.xlsx"))).active
+        self.assertEqual([ws[f"P{i}"].value for i in (2,3,4)],["未下载完整","未执行","未下载完整"])
+        self.assertIn("1 份",ws["R2"].value)
+        self.assertIn("验收暂停",ws["R2"].value)
+        self.assertIsNone(ws["S2"].hyperlink)
+        self.assertEqual(len(原件库(root,ts[0],a.入口).文件),1)
+
     def test_顺序(self):
         a=[]
         def 取(t):
