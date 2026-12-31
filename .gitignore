@@ -1,0 +1,15 @@
+/.runtime/
+/站点.local.txt
+/node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.星瀚进度/
+*.log
+*.zip
+*.pdf
+*.xlsx
+!assets/星瀚抽凭清单模板.xlsx
+*.xlsm
+*.ofd
+*.local.*

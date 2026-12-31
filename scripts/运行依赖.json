@@ -1,0 +1,7 @@
+{
+  "Python": "Python.Python.3.14",
+  "Node": "OpenJS.NodeJS.LTS",
+  "JDK": "EclipseAdoptium.Temurin.21.JDK",
+  "OpenCLI": "@jackwener/opencli@2.1.0",
+  "模块": {"PIL":"Pillow", "pypdf":"pypdf>=5", "openpyxl":"openpyxl", "lxml":"lxml", "reportlab":"reportlab", "win32com":"pywin32"}
+}
