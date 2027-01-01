@@ -1355,7 +1355,7 @@ def 下载凭证影像(浏览, 任务, 输出目录, 历史):
 def 下载归档回单(浏览, 任务, 输出目录, 历史):
     链接 = 浏览.等待归档("查归档链接")
     if 链接.get("无归档"):
-        return {"专用结果": "金蝶提示当前凭证没有可调阅的归档", "原件清单": []}
+        return {"专用结果": "金蝶提示当前凭证没有可调阅的归档", "原件清单": [],"固定标识":"无归档"}
     地址 = 归档地址(浏览.入口, 链接["归档地址"])
     try:
         # 归档查看页用批内自有标签换地址复用；列表标签保留，取数状态与分段缓存继续有效。
@@ -1658,6 +1658,59 @@ def 执行附件(浏览, 任务, 参数, 输出目录, 历史):
 
 
 def 执行一项(浏览, 任务, 输出目录=None, 历史=None):
+    if getattr(浏览,"现有",False) or 任务.get("功能")!="凭证" or not 任务.get("起日"):
+        return 执行单段(浏览,任务,输出目录,历史)
+    try:
+        return 执行单段(浏览,任务,输出目录,历史)
+    except 列表截断:
+        if 任务.get("附件") not in (None,"关联附件"):
+            raise
+    段组=拆分列表(浏览,任务,已超限=True)
+    if 任务.get("附件"):
+        命中=[x["日期"] for x in 段组 if x.get("日期")]
+        if not 命中:
+            raise ValueError("未找到凭证")
+        if len(命中)!=1:
+            raise ValueError("多个日期出现同号凭证，无法唯一取件")
+        结果=执行单段(浏览,dict(任务,起日=命中[0],止日=命中[0]),输出目录,历史)
+        if 结果.get("关联信息",{}).get("日期")!=命中[0]:
+            raise ValueError("分段定位与单据日期不一致")
+        结果["定位日期"]=命中[0]
+        return 结果
+    tables=[x for x in 段组 if x.get("total")]
+    if not tables:
+        return {"专用结果":"本次查询确认返回零行"}
+    if any(x["columns"]!=tables[0]["columns"] or len(x["rows"])!=x["total"] for x in tables):
+        raise ValueError("分段查询的列或行数不一致")
+    return dict(columns=tables[0]["columns"],total=sum(t["total"] for t in tables),
+                rows=[row for t in tables for row in t["rows"]])
+
+
+class 列表截断(ValueError):
+    pass
+
+
+def 拆分列表(浏览,任务,已超限=False):
+    from datetime import date,timedelta
+    if not 已超限:
+        try:
+            r=执行单段(浏览,任务,None,None,只定位=bool(任务.get("附件")))
+            if r.get("专用结果")=="本次查询确认返回零行":
+                return []
+            if not 任务.get("附件") and "total" not in r:
+                raise ValueError("分段未返回可核对的结果")
+            return [r]
+        except 列表截断:
+            pass
+    start,end=map(date.fromisoformat,(任务["起日"],任务["止日"]))
+    if start>=end:
+        raise ValueError(f"{start} 单日列表仍被截断，未使用残缺数据")
+    mid=start+timedelta(days=(end-start).days//2)
+    return (拆分列表(浏览,dict(任务,止日=mid.isoformat()))+
+            拆分列表(浏览,dict(任务,起日=(mid+timedelta(days=1)).isoformat())))
+
+
+def 执行单段(浏览, 任务, 输出目录, 历史, 只定位=False):
     if getattr(浏览,"现有",False):
         if 任务.get("附件")!="关联附件" or not 任务.get("起日"): raise ValueError("借用页仅支持明确日期的关联附件")
         from 关联附件 import 取关联附件
@@ -1688,13 +1741,20 @@ def 执行一项(浏览, 任务, 输出目录=None, 历史=None):
         浏览.等待("选择", **参数, 字段=条件["字段"], 值=条件["值"])
     浏览.页面("开始", **参数)
     while True:
-        回报 = 浏览.等待("进度", **参数)
+        try:
+            回报 = 浏览.等待("进度", **参数)
+        except ValueError as e:
+            if 名称=="凭证" and 任务.get("起日") and str(e).startswith("本次列表实计 ") and "首段仅返回" in str(e):
+                raise 列表截断(str(e)) from e
+            raise
         if 回报.get("轻分析"):
             return 导出轻分析(浏览, 参数)
         if 回报.get("下一页") is None:
             if 回报.get("专用结果"):
                 return 回报
             if 任务.get("附件"):
+                if 只定位:
+                    return 浏览.页面("查凭证日期", **参数)
                 浏览.页面("附件定位", **参数)
                 浏览.已定位 = (身份, 浏览.页)
                 return 执行附件(浏览, 任务, 参数, 输出目录, 历史)
@@ -1758,7 +1818,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     p.add_argument("--列功能", action="store_true")
     p.add_argument("--入口", help="已在财务共享中确认的星瀚业务根地址")
     p.add_argument("--配置", help="本次选中的 OpenCLI 浏览器配置")
@@ -1768,6 +1828,14 @@ def main():
     p.add_argument("--仅整理",action="store_true",help="只校验和整理本地原件")
     p.add_argument("--仅核验",action="store_true",help="只读核验已有成果，不联网且不写文件")
     p.add_argument("--补查凭证",action="append",help="指定需要重新核实的完整凭证号，可重复指定")
+    p.add_argument("--保存站点",action="store_true",help="保存已确认的首页根地址，不覆盖本机设置")
+    for 字段 in ("组织","账簿","期间","凭证类型","记账日期"):
+        p.add_argument("--"+字段)
+    p.add_argument("--凭证字号",action="append",help="如记00001号，可重复指定，无需临时任务文件")
+    p.add_argument("--补查行",type=int,action="append",help="指定原工作表的实际行号，避免同号歧义")
+    p.add_argument("--核验交付包",type=Path,help="离线核对已交付压缩包的文件和摘要")
+    p.add_argument("--仅打包",action="store_true",help="只从登记的本地成果生成交付包")
+    p.add_argument("--续跑",action="store_true",help="按原输出目录中最后一批的范围断点续跑")
     p.add_argument("--借用会话")
     p.add_argument("--借用标签")
     p.add_argument("--工作表")
@@ -1775,46 +1843,52 @@ def main():
     a = p.parse_args()
     if bool(a.借用会话)!=bool(a.借用标签):
         p.error("需同时指定已绑定的会话和标签")
+    if a.核验交付包:
+        from 交付打包 import 核对交付包
+        print(f"交付包校验通过，共 {核对交付包(a.核验交付包)} 个文件")
+        return 0
     if a.列功能:
         print(json.dumps(list(功能), ensure_ascii=False))
         return 0
     配置文件=Path(__file__).resolve().parent.parent/"站点.local.txt"
-    已配置=配置文件.read_text(encoding="utf-8-sig").strip() if 配置文件.is_file() else ""
-    if 已配置 and a.入口 and a.入口!=已配置:
-        p.error("入口与本机确认的站点不同，请先核对")
-    a.入口=已配置 or a.入口
-    if not a.入口:
-        p.error("缺少站点，请指定已确认的星瀚业务根地址或配置站点.local.txt")
-    if a.仅整理 and (a.仅核验 or a.补查凭证):
-        p.error("仅整理不能与仅核验或补查凭证同时使用")
-    if not (a.任务 or a.抽凭清单 or a.仅整理 or a.仅核验 or a.补查凭证) or not a.输出目录:
-        p.error("请提供业务入口、任务清单（--任务 或 --抽凭清单）和输出目录")
-    if a.任务 and a.抽凭清单:
-        p.error("--任务 与 --抽凭清单 只能二选一")
-    u = urlsplit(a.入口)
-    if (u.scheme not in {"http", "https"} or not u.hostname or u.username is not None or
-        not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?",u.netloc) or a.入口!=f"{u.scheme}://{u.netloc}/ierp/"):
-        p.error("业务入口须是已确认的星瀚业务根地址")
-    回填映射 = None
+    from 取件入口 import 确认站点,共同条件,按字号取件
+    try:
+        if a.保存站点 and (a.仅核验 or a.仅整理 or a.仅打包):
+            p.error("离线处理不会写入站点")
+        a.入口=确认站点(配置文件,a.入口,a.保存站点)
+    except ValueError as e:
+        p.error(str(e))
+    定向=a.补查凭证 or a.补查行
+    if sum(map(bool,(a.仅整理,a.仅核验,a.仅打包,a.续跑)))>1 or (定向 and (a.仅整理 or a.仅打包 or a.续跑)):
+        p.error("请选择一种操作。定向范围可用于补查或仅核验")
+    if a.补查行 and a.补查凭证:
+        p.error("请用原行号或完整凭证号中的一种定位")
+    来源数=sum(map(bool,(a.任务,a.抽凭清单,a.凭证字号)))
+    if 来源数>1 or (a.续跑 and 来源数):
+        p.error("请只指定一个任务来源，续跑直接使用原输出目录")
+    if not a.输出目录 or not (来源数 or 定向 or a.仅整理 or a.仅核验 or a.仅打包 or a.续跑):
+        p.error("请指定输出目录及取件任务或本地操作")
+    默认=共同条件(a)
+    if 默认 and not (a.抽凭清单 or a.凭证字号):
+        p.error("共同条件仅用于清单或直接指定的凭证字号")
+    回填映射=None
     if a.抽凭清单:
-        try:
-            from 星瀚抽凭清单 import 读取抽凭清单
-        except ImportError as 错误:
-            p.error(f"并行专属模块尚未就位，无法读取 Excel 抽凭清单（{错误}）")
-        # 只取右侧关联附件，按原行号另存结果。
-        清单任务, 回填映射 = 读取抽凭清单(a.抽凭清单,json.loads(a.默认.read_text(encoding="utf-8-sig")) if a.默认 else None,a.工作表)
-        raw = 清单任务
-    elif not a.任务 and (a.仅整理 or a.仅核验 or a.补查凭证):
-        from 断点恢复 import 从进度读取
-        raw=从进度读取(a.输出目录,a.入口)
+        from 星瀚抽凭清单 import 读取抽凭清单
+        a.原清单摘要=sha256(a.抽凭清单.read_bytes()).hexdigest()
+        raw,回填映射=读取抽凭清单(a.抽凭清单,默认,a.工作表)
+    elif a.凭证字号:
+        raw=按字号取件(默认,a.凭证字号)
+    elif not a.任务:
+        from 断点恢复 import 读取批次
+        raw,回填映射=读取批次(a)
     else:
-        raw = json.loads(a.任务.read_text(encoding="utf-8-sig"))
+        raw=json.loads(a.任务.read_text(encoding="utf-8-sig"))
     队列 = [校验任务(t) for t in (raw if isinstance(raw, list) else [raw])]
     if not 队列:
         p.error("任务清单为空，请至少提供一项任务")
-    if not a.仅核验:
+    if not (a.仅核验 or a.仅打包):
         a.输出目录.mkdir(parents=True, exist_ok=True)
-    if a.仅核验 or a.补查凭证 or a.仅整理 or a.借用会话 or any(t.get("附件")=="关联附件" for t in 队列):
+    if a.仅核验 or 定向 or a.仅打包 or a.续跑 or a.仅整理 or a.借用会话 or any(t.get("附件")=="关联附件" for t in 队列):
         if not all(t.get("附件")=="关联附件" and t.get("下载原件") for t in 队列):
             p.error("整套取件请单独一批，附件填关联附件，下载原件填 true")
         from 批量取件 import 运行批次

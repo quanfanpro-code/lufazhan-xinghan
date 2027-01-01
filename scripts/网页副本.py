@@ -97,14 +97,34 @@ def 核验副本文字(单, 数据, 文件):
     pages = [紧凑(p.extract_text()) for p in PdfReader(BytesIO(文件)).pages]
     if not pages or not all("网页副本" in t and 紧凑(单["单号"]) in t for t in pages):
         raise ValueError("页脚或单号不符")
-    text = "".join(pages)
-    def 查(k, v):
-        return 紧凑(unescape(显示(k, v))) in text
-    if not all(查(k,v) for k,v in 数据["字段"]):
-        raise ValueError("单据字段未完整显示")
-    for g in 数据["表格"]:
-        if 紧凑(g["标题"]) not in text or not all(查(k,v) for row in g["行"] for k,v in zip(g["列"],row)):
-            raise ValueError("表格内容未完整显示")
+    def 值(k,v):
+        return 紧凑(unescape(显示(k,v)))
+    # 只比较本表正文。去掉每页重复的页脚、表头，避免其他表或重复值顶替缺行。
+    text="".join(t.split("星瀚/网页副本",1)[0] for t in pages)
+    grids=数据["表格"]
+    starts=[]
+    for g in grids:
+        title=紧凑(g["标题"])+"共"+str(len(g["行"]))+"行"
+        i=text.find(title,starts[-1]+1 if starts else 0)
+        if i<0:
+            raise ValueError("表格内容未完整显示，缺少标题或行数")
+        starts.append(i)
+    starts.append(len(text))
+    header=text[:starts[0]]
+    pos=0
+    for k,v in 数据["字段"]:
+        field=紧凑(k)+值(k,v)
+        pos=header.find(field,pos)
+        if pos<0:
+            raise ValueError("单据字段未完整显示")
+        pos+=len(field)
+    for g,start,end in zip(grids,starts,starts[1:]):
+        head="序号"+"".join(map(紧凑,g["列"]))
+        part=text[start:end].replace(head,"")
+        rows="".join(str(i)+"".join(值(k,v) for k,v in zip(g["列"],row))
+                     for i,row in enumerate(g["行"],1))
+        if not part.startswith(紧凑(g["标题"])+"共"+str(len(g["行"]))+"行"+rows):
+            raise ValueError("表格内容未完整显示，行序或字段不符")
 
 
 def 打印网页(环境, 单, 数据):

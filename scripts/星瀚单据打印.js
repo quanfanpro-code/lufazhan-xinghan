@@ -82,6 +82,9 @@ async function (动作,{批号,索引,单号,站点}) {
                 return text(v);
             }))});
         }
+        const unmapped=Object.keys(q).filter(k=>!hidden.has(k)&&!Object.hasOwn(groups,k)&&
+            k!=="billlistap"&&Array.isArray(q[k]?.rows)&&q[k].rows.length&&Number(q[k].datacount)>0);
+        if(unmapped.length)missing.push("另有"+unmapped.length+"个明细区未映射");
         if(window.__集团星瀚取件!==s||s.items[索引]!==doc)return {错误:"网页取件会话已改变"};
         const v=s.V.q;
         const 凭证标识=[text(v.org),text(v.period),text(v.vouchertype)+v.billno+"号"].join("　");
@@ -115,10 +118,10 @@ async function (动作,{批号,索引,单号,站点}) {
             for(const f of window.store.getState().get("forms").values())
                 if(f.getIn(["config","formId"])===z.formId)visit(f.get("meta")?.toJS());
         }
-        if(!bar)return {原因:"未核实该表单的打印预览入口"};
+        if(!bar)return {原因:"未核实该表单的打印预览入口",标识:"无预览入口"};
         let acts=await s.call(z,bar,"itemClick",[key,"printpreview"]);
         if(acts.some(x=>x.a==="ShowNotificationMsg"&&x.p?.some(v=>/无.{0,60}打印.{0,5}权限/.test(v.content))))
-            return {原因:"系统明确提示当前账号无打印权限"};
+            return {原因:"系统明确提示当前账号无打印权限",标识:"无打印权限"};
         const sub=acts.filter(x=>x.a==="showForm").map(x=>x.p[0]).filter(x=>x.formId==="bos_printpreview"&&x.parentPageId===z.pageId);
         if(sub.length!==1||!sub[0].pageId)return {原因:"没有唯一匹配当前单据的预览表单"};
         acts=await s.call(sub[0],"","loadData",[],[]);

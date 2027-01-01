@@ -42,6 +42,7 @@ class 原件库:
         self.警告=[]
         self.上次={}
         self.来源={}
+        self.整票={}
         for p in sorted(self.目录.glob("*.json")):
             try:
                 e=json.loads(p.read_text(encoding="utf8"))
@@ -60,6 +61,9 @@ class 原件库:
                 else:
                     self.文件[h]=x
                     self.损坏.discard(h)
+            elif e["事件"]=="整票":
+                x=e["记录"]
+                self.整票[x["票号"]]=x
             elif e["事件"]=="结果":
                 self.上次=e["记录"]
             elif e["事件"]=="核实":
@@ -74,6 +78,27 @@ class 原件库:
                 keep=set(e["记录"])
                 self.文件={h:x for h,x in self.文件.items() if h in keep}
                 self.损坏.intersection_update(keep)
+
+    def 登记整票(self,号,清单,文件):
+        if not 文件 or len(清单)!=len(文件):
+            return
+        记录=dict(票号=号,清单=清单,主键=self.来源["主键"],日期=self.来源["日期"],
+                文件=[{k:x[k] for k in ("文件","摘要")} for x in 文件])
+        self.记("整票",记录)
+        self.整票[号]=记录
+
+    def 复用整票(self,号,清单):
+        x=self.整票.get(号)
+        if not x or not 清单 or x["清单"]!=清单 or len(x["文件"])!=len(清单):
+            return []
+        if any(x[k]!=self.来源.get(k) for k in ("主键","日期")):
+            return []
+        for f in x["文件"]:
+            p=self.根/f["文件"]
+            if p.resolve().parent!=self.目录 or not 文件有效(p,f["摘要"]):
+                return []
+        return [self.复用(dict(f,类别="发票",来源=号,原名=名 or 号+"_"+str(i)+Path(f["文件"]).suffix))
+                for i,(名,f) in enumerate(zip(清单,x["文件"]),1)]
 
     def 从包恢复(self):
         from zipfile import ZipFile

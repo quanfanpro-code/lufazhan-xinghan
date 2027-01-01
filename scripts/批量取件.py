@@ -27,17 +27,18 @@ def 重试(f,等待=1):
 
 def 一张(浏览,库):
     浏览.存原件=库.存
+    浏览.登记整票=库.登记整票
+    浏览.复用整票=库.复用整票
     浏览.核实入库=库.开始
     浏览.复用=库.复用
     缓存=list(库.文件.values())
     浏览.历史打印=[{**f,**a} for f in 缓存 for a in f["来源组"] if a["类别"] in ("凭证","单据")]
+    from 断点恢复 import 固定标识
     浏览.历史网页={}
     if not getattr(浏览,"指定补查",False):
         for x in 库.上次.get("明细",{}).get("分项",[]):
-            if x["类别"] in ("凭证","单据") and x.get("原因") in (
-                "系统明确提示当前账号无打印权限，已附网页副本（主要字段）",
-                "未核实该表单的打印预览入口，已附网页副本（主要字段）"):
-                浏览.历史网页[x["来源"]]=x["原因"]
+            if x["类别"] in ("凭证","单据") and 固定标识(x) in ("无打印权限","无预览入口"):
+                浏览.历史网页[x["来源"]]=x
     浏览.已定位=None
     旧={}
     for f in 缓存:
@@ -49,6 +50,8 @@ def 一张(浏览,库):
     if not r.get("关联信息"):
         raise ValueError("未核实凭证和关联清单")
     info=r["关联信息"]
+    if r.get("定位日期"):
+        t=dict(t,起日=r["定位日期"],止日=r["定位日期"])
     if 库.来源 and (库.来源["主键"]!=info["主键"] or 库.来源["日期"]!=info["日期"]):
         raise 账.批次中断("凭证主键或记账日期发生变化，旧资料保留，请使用独立输出位置")
     if any("归属、权限" in x for x in info["缺口"]):
@@ -58,6 +61,8 @@ def 一张(浏览,库):
         try:
             old=库.上次.get("明细",{}).get("分项",[])
             已核=next((x for x in old if x["类别"]==类 and x["状态"] in ("已取得","明确不存在")),None)
+            if 类=="回单" and not getattr(浏览,"指定补查",False):
+                已核=已核 or next((x for x in old if x["类别"]==类 and 固定标识(x)=="无归档"),None)
             if 类=="发票" and 已核:
                 单组=[info["凭证"],*info["源单组"]]
                 预期={no for d in 单组 for no in d.get("发票号码",[])}
@@ -140,11 +145,27 @@ def 运行批次(a,队列,映射):
     for 号 in 编号:
         if sum(t["凭证号"]==号 for t in 队列)!=1:
             raise ValueError("补查凭证号不存在或跨组织、账簿、期间、凭证字重号，请提供可唯一识别的清单")
+    指定={key(t) for t in 队列 if t["凭证号"] in 编号}
+    for n in getattr(a,"补查行",None) or []:
+        命中=[key(t) for t in (映射 or {}).values() if n in t["行号"]]
+        if len(命中)!=1 or 命中[0] not in 唯一:
+            raise ValueError(f"原工作表第{n}行不能唯一对应当前任务")
+        指定.add(命中[0])
+    if a.抽凭清单 and not getattr(a,"仅核验",False):
+        from hashlib import sha256
+        digest=sha256(a.抽凭清单.read_bytes()).hexdigest()
+        if getattr(a,"原清单摘要",digest)!=digest:
+            raise ValueError("清单内容已变化，停止处理")
+        a.原清单摘要=digest
+    if getattr(a,"仅打包",False):
+        from 交付打包 import 打包
+        print("交付包 "+str(打包(a,唯一,映射)))
+        return 0
     if getattr(a,"仅核验",False):
         from 断点恢复 import 本地核验
         失败=False
         for t in 队列:
-            if 编号 and t["凭证号"] not in 编号:
+            if 指定 and key(t) not in 指定:
                 continue
             库=原件库(根,t,a.入口)
             状态=本地核验(库)
@@ -160,17 +181,22 @@ def 运行批次(a,队列,映射):
         if not 位置.resolve().is_relative_to(根):
             raise ValueError("进度目录归属不符")
         with (位置/f"批次{time_ns()}.json").open("x",encoding="utf8") as f:
-            json.dump(dict(入口=a.入口,任务=队列,行映射=映射),f,ensure_ascii=False)
-    if 编号:
+            json.dump(dict(入口=a.入口,任务=队列,行映射=映射,原清单=str(a.抽凭清单.resolve()) if a.抽凭清单 else "",原清单摘要=getattr(a,"原清单摘要",None),补查凭证=sorted(编号),补查行=getattr(a,"补查行",None)),f,ensure_ascii=False)
+    if 指定:
+        from 断点恢复 import 核验归档
         # 未点名的凭证只回显旧结果，不打开页面、不改动它的进度或归档。
         for t in 队列:
-            if t["凭证号"] not in 编号:
+            if key(t) not in 指定:
                 库=原件库(根,t,a.入口)
                 if 库.上次.get("范围")==t and not (库.损坏 or 库.警告):
                     结果[key(t)].update(库.上次)
+                    if not 核验归档(库):
+                        结果[key(t)].update(合并状态="待核实",异常=[*库.上次["异常"],"本次未选中，本地归档未通过校验"])
+                        for field in ("阅读件","目录","原件包"):
+                            结果[key(t)].pop(field,None)
                 else:
                     结果[key(t)]["异常"]=["本次未选中，未找到可沿用的本地结果"]
-        队列=[t for t in 队列 if t["凭证号"] in 编号]
+        队列=[t for t in 队列 if key(t) in 指定]
     库组={}
     浏览=None
     def 报告(t):
@@ -185,7 +211,7 @@ def 运行批次(a,队列,映射):
             raise 账.批次中断("剩余磁盘空间不足")
         try:
             from 断点恢复 import 恢复
-            动作=恢复(库,a.仅整理,补查=bool(编号))
+            动作=恢复(库,a.仅整理,补查=bool(指定) and not getattr(a,"续跑",False))
             if 动作=="缺失":
                 结果[k].update(下载状态="未下载完整",异常=["本地缺少已核验原件，需联网补取"])
                 print("本地原件缺失 "+t["凭证号"],flush=True)
@@ -205,7 +231,7 @@ def 运行批次(a,队列,映射):
                 else:
                     浏览.批量=True
                     浏览.固定批量配置()
-            浏览.指定补查=bool(编号)
+            浏览.指定补查=bool(指定) and not getattr(a,"续跑",False)
             结果[k].update(一张(浏览,库))
             报告(t)
             return True
@@ -251,6 +277,8 @@ def 运行批次(a,队列,映射):
                 r["异常"]=[中断]
     from 星瀚抽凭清单 import 需要清单,回填抽凭清单
     if 需要清单(a.抽凭清单,len(结果)):
+        if a.抽凭清单 and sha256(a.抽凭清单.read_bytes()).hexdigest()!=a.原清单摘要:
+            raise ValueError("取件期间原清单变化，保留进度，拒绝错行回填")
         p=回填抽凭清单(a.抽凭清单,映射,根,入口=a.入口,结果=结果)
         print("下载清单 "+str(p),flush=True)
     return 1 if 中断 or any(r["下载状态"] not in ("已下载完整","无关联资料") or r["合并状态"]!="完整" for r in 结果.values()) else 0

@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $spec=Get-Content -LiteralPath "$PSScriptRoot\运行依赖.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $winget="$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
-$auto=$补齐 -and !$仅检查
+$auto=$补齐 -and !$仅检查 -and !$离线
 function Find-InstalledFile($paths){
     foreach($p in $paths){
         if($p -and !$p.Contains('.workbuddy') -and (Test-Path -LiteralPath $p -PathType Leaf)){return $p}

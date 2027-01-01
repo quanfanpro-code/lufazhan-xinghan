@@ -10,4 +10,9 @@ global.window={__星瀚取数:{列:D,分段:new Map([[1,[row]],[2,[row]]])}};
 const r=run({动作:"附件定位",任务:task,标识:"gl_voucher",类别:"列表"});
 assert.equal(r.完成,true,JSON.stringify(r));
 assert.equal(window.__星瀚取数.附件.跨页,true);
-console.log("同一凭证跨页定位通过")
+D.bookeddate=8; row.push("2026-03-02");
+const find=(t)=>run({动作:"查凭证日期",任务:{...task,起日:"2026-03-01",止日:"2026-03-10",...t},标识:"gl_voucher",类别:"列表"});
+assert.equal(find({}).日期,"2026-03-02");
+assert.equal(find({凭证号:"00007"}).日期,null);
+assert.ok(find({起日:"2026-03-03"}).错误);
+console.log("同一凭证跨页定位及限定日期通过")

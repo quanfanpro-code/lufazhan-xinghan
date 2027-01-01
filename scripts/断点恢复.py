@@ -29,6 +29,18 @@ def 核验归档(库):
         return False
 
 
+def 固定标识(x):
+    # 新记录使用确定的原因分类。兼容旧进度时才读取原版文案。
+    if "固定标识" in x:
+        return x["固定标识"]
+    return {
+        "金蝶提示当前凭证没有可调阅的归档":"无归档",
+        "没有返回可核实的审批记录":"无审批记录",
+        "系统明确提示当前账号无打印权限，已附网页副本（主要字段）":"无打印权限",
+        "未核实该表单的打印预览入口，已附网页副本（主要字段）":"无预览入口"
+    }.get(x.get("原因",""),"")
+
+
 def 固定缺口(库):
     """只有已知稳定的缺口允许复用，超时、少票、漏页和旧版缺副本继续补取。"""
     r=库.上次
@@ -48,14 +60,12 @@ def 固定缺口(库):
             continue
         if x["状态"]!="待核实":
             return False
-        原因=x.get("原因","")
-        if x["类别"]=="回单" and 原因=="金蝶提示当前凭证没有可调阅的归档":
+        标识=固定标识(x)
+        if x["类别"]=="回单" and 标识=="无归档":
             continue
-        if x["类别"]=="审批" and 原因=="没有返回可核实的审批记录":
+        if x["类别"]=="审批" and 标识=="无审批记录":
             continue
-        if x["类别"] in ("凭证","单据") and 原因 in (
-            "系统明确提示当前账号无打印权限，已附网页副本（主要字段）",
-            "未核实该表单的打印预览入口，已附网页副本（主要字段）"):
+        if x["类别"] in ("凭证","单据") and 标识 in ("无打印权限","无预览入口"):
             关联=[d for d in 单组 if d["类型"]+"_"+d["单号"]==x["来源"]]
             if 关联 and all((d["表单"],d["主键"],d["单号"]) in 网页 for d in 关联):
                 continue
@@ -91,6 +101,33 @@ def 恢复(库,离线,补查=False):
             return "缺失"
         return "跳过" if 核验归档(库) else "仅整理"
     return 恢复动作(可用,可用 and 核验归档(库))
+
+
+def 读取批次(a):
+    from pathlib import Path
+    root=a.输出目录
+    tasks=从进度读取(root,a.入口)
+    p=max((root/".星瀚进度").glob("批次*.json"),default=None)
+    if not p:
+        if not a.仅核验:
+            raise ValueError("缺少原批次范围，请提供原清单或明确任务")
+        return tasks,None
+    b=json.loads(p.read_text(encoding="utf8"))
+    if getattr(a,"续跑",False):
+        a.补查凭证=b.get("补查凭证")
+        a.补查行=b.get("补查行")
+    rows=b.get("行映射")
+    if not rows:
+        return tasks,None
+    if {tuple(账.凭证身份(a.入口,x)) for x in rows.values()}!={tuple(账.凭证身份(a.入口,t)) for t in tasks}:
+        raise ValueError("历史清单行与凭证范围不一致")
+    if not a.仅核验:
+        f=Path(b.get("原清单",""))
+        if f.suffix.lower() not in (".xlsx",".xlsm") or not f.is_file() or not 文件有效(f,b.get("原清单摘要")):
+            raise ValueError("旧版未记录原清单、原文件已移动或发生变化，请直接指定原抽凭清单")
+        a.抽凭清单=f
+        a.原清单摘要=b["原清单摘要"]
+    return tasks,rows
 
 
 def 从进度读取(root,入口):

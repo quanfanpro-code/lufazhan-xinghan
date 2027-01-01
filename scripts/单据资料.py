@@ -16,6 +16,14 @@ def 发票原件(浏览,目录,失败=None):
     info=浏览.等待辅助("发票票面","读取发票清单")
     记录=[]
     for 号 in info["票号"]:
+        清单=info.get("文件清单",{}).get(号)
+        if 清单 and hasattr(浏览,"复用整票"):
+            旧=浏览.复用整票(号,清单)
+            if 旧:
+                记录.extend(旧)
+                continue
+        本票开始=len(记录)
+        失败前=len(失败 or [])
         try:
             if info.get("模式")=="rim":
                 i=0
@@ -44,6 +52,8 @@ def 发票原件(浏览,目录,失败=None):
                     i+=1
                     记录.append(浏览.存原件("发票",号,f.get("原名") or f"{号}_{i}{ext}",b,ext))
                     if i==f["数量"]:
+                        if 清单 and len(失败 or [])==失败前 and hasattr(浏览,"登记整票"):
+                            浏览.登记整票(号,清单,记录[本票开始:])
                         break
             else:
                 url=浏览.等待辅助("发票票面","打开票面",票号=号)["地址"]
@@ -82,7 +92,7 @@ def 独立资料(浏览,任务,目录,类别):
             p=Path(item["文件"])
             文件.append(浏览.存原件("回单",item.get("条目") or item["编号"],item.get("原名") or p.name,p.read_bytes(),".pdf"))
         if not 文件 and not 失败 and "清单没有银行回单" not in r.get("专用结果",""):
-            return dict(类别=类别,状态="待核实",原因=r.get("专用结果","回单清单未核实"))
+            return dict(类别=类别,状态="待核实",原因=r.get("专用结果","回单清单未核实"),固定标识=r.get("固定标识",""))
     if 失败 and all("XML 票号待核实" in x for x in 失败):
         return dict(类别=类别,状态="待核实",已取=len(文件),原因="、".join(失败))
     n=len(文件)+len(失败)

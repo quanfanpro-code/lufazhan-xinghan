@@ -666,7 +666,7 @@ function ({动作, 任务, 标识, 类别, 字段, 值, 页}) {
         };
     }
 
-    function 附件定位() {
+    function 附件定位(只定位=false) {
         const s = window.__星瀚取数;
         if (!s?.列 || !任务.附件 || 标识 !== "gl_voucher") {
             return {...失败("缺少已经取齐的凭证列表"), 诊断: 附件诊断(null, null, null)};
@@ -698,10 +698,16 @@ function ({动作, 任务, 标识, 类别, 字段, 值, 页}) {
                 }
             }
         }
-        if (!hit.length) return 失败("未找到凭证");
+        if (!hit.length) return 只定位 ? 成功({日期:null}) : 失败("未找到凭证");
         if (!hit[0].id || hit.some(x => x.id !== hit[0].id)) {
             return {...失败("当次结果未唯一定位到指定凭证"),
                 诊断: 附件诊断(null, hit.map(x => String(x.id ?? "无主键")), null)};
+        }
+        if(只定位){
+            const dates=hit.map(x=>s.分段.get(x.p)[x.i][keys.bookeddate])
+                .map(v=>String(Array.isArray(v)?v[0]:v).slice(0,10));
+            if(new Set(dates).size!==1)return 失败("同号分录记账日期不一致");
+            return 成功({日期:dates[0]});
         }
         const 跨页=new Set(hit.map(x=>x.p)).size>1;
         const 行键组 = hit.filter(x=>x.p===hit[0].p).map(x => String(x.行键));
@@ -881,6 +887,7 @@ function ({动作, 任务, 标识, 类别, 字段, 值, 页}) {
         case "进度": return 进度();
         case "翻页": return 翻页();
         case "结果": return 结果();
+        case "查凭证日期": return 附件定位(true);
         case "附件定位": return 附件定位();
         case "附件选中": return 附件选中();
         case "附件入口": return 附件入口();

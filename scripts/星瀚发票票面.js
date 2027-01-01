@@ -81,7 +81,8 @@ async function (动作, 参数) {
             是封面: !票号 && 字段.get("l_key_1")?.text === "封面编号" && 字段.get("l_key_2")?.text === "采集时间"};
     }
     function 读取报账清单(报账) {
-        const 回报 = 票号 => 完成({票号, 模式: "rim"});
+        const 回报 = 票号 => 完成({票号, 模式: "rim", 文件清单: Object.fromEntries(
+            [...报账.已读.values()].map(x=>[x.票号,x.文件组.map(v=>v.fileName||"")]))});
         const 已核封面 = 报账.已核封面 ??= new Set();
         const {应有, 当前, 已读} = 报账;
         if (应有 === 0) return 回报([]);
